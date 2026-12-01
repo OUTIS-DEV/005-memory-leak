@@ -1,0 +1,60 @@
+{
+  "id": "005-memory-leak",
+  "number": "005",
+  "title": "Memory Leak",
+  "summary": "The notifications API holds on to more memory with every request.",
+  "difficulty": "Intermediate",
+  "type": "Investigate",
+  "estimatedMinutes": 35,
+  "stack": [
+    "Node.js",
+    "Express",
+    "TypeScript"
+  ],
+  "skills": [
+    "memory-profiling",
+    "event-emitters",
+    "node-runtime",
+    "performance"
+  ],
+  "status": "live",
+  "incident": "The notifications API returns the right feeds, but its memory keeps climbing with every request and only drops when the process is restarted. On-call now restarts it every night.",
+  "expectedBehavior": [
+    "Feeds come back newest first, hide muted categories and include a notification published while the feed is being built.",
+    "Memory retained after garbage collection stays flat however many requests the process serves.",
+    "The number of listeners on the process-wide notification bus does not grow with traffic."
+  ],
+  "evidence": [
+    "npm run load · 4,000 requests (feed reads, 1 in 50 publishes)",
+    "heapUsed after 250 requests: 26.9 MB · after 4,000 requests: 131.2 MB",
+    "(node) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 notification listeners added to [NotificationBus]. MaxListeners is 10.",
+    "HTTP 200 on every request · feeds still correct"
+  ],
+  "evidenceTitle": "notifications API · load test and process warnings",
+  "mission": "Reproduce the growing heap, find what keeps each request's data alive, then fix the leak without losing notifications published mid-request.",
+  "hints": [
+    "Read Node's MaxListenersExceededWarning closely. Which emitter and which event does it name?",
+    "Check notificationBus.listenerCount('notification') before and after a few feed requests. Which code adds a listener each time?",
+    "A listener registered for the length of one request is never removed, and its closure keeps that request's notifications alive. Remove it when the feed is done, even if building it fails."
+  ],
+  "prerequisites": "You need Node.js 20.12+ (22 recommended) and npm. No database or Docker is required.",
+  "setup": [
+    {
+      "title": "Install dependencies",
+      "commands": "npm ci\ncp .env.example .env"
+    },
+    {
+      "title": "Run the API",
+      "commands": "npm run api",
+      "note": "The API listens on 127.0.0.1:3005 with eight seeded users (u001–u008), 40 notifications each."
+    },
+    {
+      "title": "Reproduce the leak",
+      "commands": "npm run load",
+      "note": "Run it in a second terminal. It sends 2,000 requests and prints heap and RSS every 250 requests."
+    }
+  ],
+  "investigate": "Run the load script and watch heapUsed climb, then read the warning in the API terminal. Take two heap snapshots with node --inspect and compare what the new objects are retained by. Fix the leak while keeping feed ordering, muted categories, unread counts and the live merge of notifications published mid-request.",
+  "testCommand": "npm test",
+  "verifyNote": "The API contract tests pass on the starter. The process-health tests intentionally fail until the leak is fixed: they check that the listener count and the heap retained after garbage collection stay flat across thousands of requests."
+}
